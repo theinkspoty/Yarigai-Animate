@@ -41,7 +41,8 @@ add_subdirectory(app_model)
 # Camada 4: interface Qt6 (Fase 2 — requer Qt6Widgets)
 option(YARIGAI_BUILD_UI "Construir o executável yarigai (Qt6 Widgets)" ON)
 if(YARIGAI_BUILD_UI)
-    find_package(Qt6 REQUIRED COMPONENTS Widgets)
+    # GuiPrivate: headers <rhi/qrhi.h> do QRhi; ShaderTools: qsb (Fase 2b).
+    find_package(Qt6 REQUIRED COMPONENTS Widgets GuiPrivate ShaderTools)
     add_subdirectory(ui_qt6)
 endif()
 

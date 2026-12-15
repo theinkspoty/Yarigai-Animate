@@ -6,12 +6,28 @@
 #define YARIGAI_BRUSH_INTERNAL_H
 
 #include "brush/brush_engine.h"
+#include "core/tile_memory.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* Resolução angular da spline por segmento (subdivisões). */
 #define YA_BRUSH_SUBDIV 16
+
+/* Pós-correction (spec §3.2.B.3 / anexo melhorias §1.3): limites de memória
+ * dos scratchpads alocados POR TRAÇO em brush_stroke_begin (o hot path
+ * brush_stroke_update continua sem nenhuma alocação — §1.1 pilar 5). */
+#define YA_BRUSH_MAX_STROKE_POINTS 16384u
+#define YA_BRUSH_MAX_PRE_TILES     512u
+#define YA_BRUSH_TILE_BYTES \
+    ((size_t)YA_TILE_SIZE * YA_TILE_SIZE * 4u * sizeof(uint16_t))
+
+/* Pré-imagem de um tile tocado pelo traço (restauração no PenUp). */
+struct YaPreTile {
+    int32_t tx, ty;
+    uint16_t* pixels; /* YA_BRUSH_TILE_BYTES (128 KB, malloc) */
+};
 
 struct BrushEngine {
     /* Preset copiado no begin (a engine não guarda ponteiro externo). */
@@ -39,6 +55,15 @@ struct BrushEngine {
     float taper_remaining;
     float taper_total;
 
+    /* Pós-correction (RDP + re-render, spec §3.2.B.3 / anexo §1.3).
+     * pts == NULL significa recurso desligado (post_correction_tol == 0). */
+    StrokePoint* pts;      /* pontos estabilizados do traço (scratchpad)   */
+    uint8_t* keep;         /* marcas do RDP: 1 = ponto preservado          */
+    uint32_t n_pts;        /* pontos armazenados                           */
+    bool pc_overflow;      /* cap atingido → sem replay (degradação)       */
+    struct YaPreTile pre_tiles[YA_BRUSH_MAX_PRE_TILES];
+    uint32_t n_pre;        /* tiles com pré-imagem capturada               */
+
     /* LUTs de 256 entradas pressão → {escala de raio, multiplicador de alfa}
      * pré-calculadas no begin (spec §3.2.B.4). */
     float lut_size[256];
@@ -57,6 +82,23 @@ void ya_brush_draw_segment(BrushEngine* e);
 
 /* Rasteriza um dab nas coordenadas do canvas. */
 void ya_brush_emit_dab(BrushEngine* e, float x, float y, float pressure);
+
+/* Ramer-Douglas-Peucker in-place: marca keep[] e compacta pts, devolvendo
+ * a nova contagem (pontos preservados). Usado no PenUp (spec §3.2.B.3). */
+uint32_t ya_brush_rdp_simplify(StrokePoint* pts, uint32_t n, float tol_px,
+                               uint8_t* keep);
+
+/* --- brush_engine.c ------------------------------------------------------ */
+
+/* TileAcquireWriteFn de captura/restauração de pré-imagens: na primeira
+ * toque de cada tile durante o traço, guarda uma cópia de128 KB antes de
+ * qualquer escrita; no PenUp o replay parte dessas cópias. Encaminha para o
+ * callback real quando a pós-correction está desligada. */
+uint16_t* ya_brush_preimage_acquire(void* user_ctx, int32_t tile_x,
+                                    int32_t tile_y, bool create_if_empty);
+
+/* Libera pts/keep/pre-images (chamado no begin, no end e no destroy). */
+void ya_brush_scrub(BrushEngine* e);
 
 /* --- brush_engine.c (LUTs) ----------------------------------------------- */
 float ya_brush_lut_size(const BrushEngine* e, float pressure);

@@ -283,6 +283,127 @@ static void test_afine_taper(void)
     free(buf_taper);
 }
 
+static void test_afine_entrada(void)
+{
+    printf("[brush] afine de entrada (start taper)\n");
+    uint16_t* buf_plain = (uint16_t*)calloc((size_t)CANVAS_W * CANVAS_H * 4u,
+                                            sizeof(uint16_t));
+    uint16_t* buf_taper = (uint16_t*)calloc((size_t)CANVAS_W * CANVAS_H * 4u,
+                                            sizeof(uint16_t));
+    CHECK(buf_plain && buf_taper);
+    if (!buf_plain || !buf_taper) {
+        free(buf_plain);
+        free(buf_taper);
+        return;
+    }
+
+    unsigned long long sums[2] = {0, 0};
+    for (int variant = 0; variant < 2; variant++) {
+        YaTilePool* pool = ya_pool_create();
+        YaTileGrid* grid = ya_grid_create(pool);
+        GridCtx ctx = {grid};
+        BrushPreset pr;
+        preset_base(&pr);
+        pr.taper_start_dabs = (variant == 1) ? 8.0f : 0.0f;
+
+        BrushEngine* eng = brush_engine_create();
+        brush_stroke_begin(eng, &pr, grid_acquire_cb, &ctx);
+        stroke_line(eng, 20.0f, 128.0f, 236.0f, 128.0f, 1.0f, 1.0f, 24);
+        brush_stroke_end(eng);
+
+        compose(grid, variant == 0 ? buf_plain : buf_taper);
+        sums[variant] = alpha_sum(variant == 0 ? buf_plain : buf_taper);
+
+        brush_engine_destroy(eng);
+        ya_grid_destroy(grid);
+        ya_pool_destroy(pool);
+        CHECK(ya_telemetry_all_zero());
+    }
+
+    /* Menos tinta na cabeça com o afine ligado. */
+    CHECK(sums[1] < sums[0]);
+    /* O corpo permanece idêntico bit-a-bit (o afine só age nos8 primeiros
+     * dabs = 4 px; em x=60 todos os dabs cobertos já estão com raio cheio). */
+    CHECK(alpha_at(buf_plain, 60, 128) == alpha_at(buf_taper, 60, 128));
+    /* Cabeça recuada: o traço com afine começa ~2 px depois. */
+    CHECK(alpha_at(buf_plain, 14, 128) > 0);
+    CHECK(alpha_at(buf_taper, 14, 128) == 0);
+
+    free(buf_plain);
+    free(buf_taper);
+}
+
+static void test_pos_correcao(void)
+{
+    printf("[brush] pos-correction: RDP remove o espigao no PenUp\n");
+    uint16_t* buf_plain = (uint16_t*)calloc((size_t)CANVAS_W * CANVAS_H * 4u,
+                                            sizeof(uint16_t));
+    uint16_t* buf_corr = (uint16_t*)calloc((size_t)CANVAS_W * CANVAS_H * 4u,
+                                           sizeof(uint16_t));
+    CHECK(buf_plain && buf_corr);
+    if (!buf_plain || !buf_corr) {
+        free(buf_plain);
+        free(buf_corr);
+        return;
+    }
+
+    /* Linha reta y=128 com um espigão de5 px em x=100. Com tolerância 8 px,
+     * o RDP colapsa o traço para os extremos; com0, o espigão fica.
+     * spacing=6 e flow=0.3 mantêm o alfa NÃO saturado — aí uma falha de
+     * restauração (traço redesenhado por cima) salta de ~0x8200 p/ ~0xE200. */
+    static const float path[6][2] = {
+        {20.0f, 128.0f}, {60.0f, 128.0f}, {100.0f, 123.0f},
+        {140.0f, 128.0f}, {180.0f, 128.0f}, {236.0f, 128.0f},
+    };
+
+    for (int variant = 0; variant < 2; variant++) {
+        YaTilePool* pool = ya_pool_create();
+        YaTileGrid* grid = ya_grid_create(pool);
+        GridCtx ctx = {grid};
+        BrushPreset pr;
+        preset_base(&pr);
+        pr.spacing = 6.0f;
+        pr.flow = 0.3f;
+        pr.post_correction_tol = (variant == 1) ? 8.0f : 0.0f;
+
+        BrushEngine* eng = brush_engine_create();
+        brush_stroke_begin(eng, &pr, grid_acquire_cb, &ctx);
+        for (int i = 0; i < 6; i++) {
+            StrokePoint p;
+            p.x = path[i][0];
+            p.y = path[i][1];
+            p.pressure = 1.0f;
+            p.tilt_x = 0.0f;
+            p.tilt_y = 0.0f;
+            p.rotation = 0.0f;
+            p.timestamp = (double)i / 60.0;
+            brush_stroke_update(eng, &p);
+        }
+        brush_stroke_end(eng);
+
+        compose(grid, variant == 0 ? buf_plain : buf_corr);
+
+        brush_engine_destroy(eng);
+        ya_grid_destroy(grid);
+        ya_pool_destroy(pool);
+        CHECK(ya_telemetry_all_zero());
+    }
+
+    /* O espigão existe no traço bruto... */
+    CHECK(alpha_at(buf_plain, 100, 118) > 0);
+    /* ...e some no corrigido (reta y=128 fica a10 px — fora do pincel). */
+    CHECK(alpha_at(buf_corr, 100, 118) == 0);
+    /* Restauração perfeita: corpo com UMA passada só (dupla passada daria
+     * ~0xE200; uma passada fica em ~0x8200 com spacing=6/flow=0.3). */
+    CHECK(alpha_at(buf_corr, 60, 128) < 0xC000);
+    /* Extremidades sempre preservadas pelo RDP. */
+    CHECK(alpha_at(buf_corr, 26, 128) > 0);
+    CHECK(alpha_at(buf_corr, 232, 128) > 0);
+
+    free(buf_plain);
+    free(buf_corr);
+}
+
 /* --- Paridade SIMD ↔ escalar -------------------------------------------- */
 static void render_variant(uint16_t* out, bool use_simd)
 {
@@ -346,6 +467,8 @@ int main(void)
     test_traco_binario();
     test_pressao_zera_tinta();
     test_afine_taper();
+    test_afine_entrada();
+    test_pos_correcao();
     test_simd_parity();
 
     if (g_failures != 0) {

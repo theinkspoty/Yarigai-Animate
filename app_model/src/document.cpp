@@ -24,7 +24,9 @@ Document::Document(int width, int height)
     brush_preset_init_defaults(&preset_);
     preset_.size = 6.0f;      /* lápis fino de genga */
     preset_.hardness = 0.85f;
-    preset_.ema_alpha = 0.25f; /* leve estabilização de tremor */
+    preset_.ema_alpha = 0.25f;      /* leve estabilização de tremor */
+    preset_.taper_start_dabs = 6.0f;    /* afine de entrada (anexo §1.4)  */
+    preset_.post_correction_tol = 0.5f; /* RDP no PenUp (spec §3.2.B.3)   */
 
     /* Folha inicial: 1 coluna "Cel A", desenho "1" exposto no frame 0. */
     active_track_ = xsheet_.newTrack("Cel A");

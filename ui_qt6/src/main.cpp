@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QDockWidget>
 #include <QKeySequence>
+#include <QLoggingCategory>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
@@ -18,13 +19,51 @@
 #include <QPalette>
 #include <QStatusBar>
 
+#include <cstdio>
+#include <cstdlib>
+
 #ifndef YARIGAI_VERSION
 #define YARIGAI_VERSION "0.0.0"
 #endif
 
+namespace {
+
+/* Qt 6.12: o handler padrão só escreve no console quando stderr é um TTY —
+ * redirecionar para arquivo (`> log 2>&1`) engole qInfo/qWarning. Este
+ * handler grava direto, com flush, para o log do estúdio sempre funcionar. */
+void studioMessageHandler(QtMsgType type, const QMessageLogContext& context,
+                          const QString& message)
+{
+    const char* tag = "INFO";
+    switch (type) {
+    case QtDebugMsg: tag = "DEBUG"; break;
+    case QtInfoMsg: tag = "INFO"; break;
+    case QtWarningMsg: tag = "WARN"; break;
+    case QtCriticalMsg: tag = "CRIT"; break;
+    case QtFatalMsg: tag = "FATAL"; break;
+    }
+    const QByteArray msg = message.toLocal8Bit();
+    if (context.category && qstrcmp(context.category, "default") != 0) {
+        std::fprintf(stderr, "[%s] %s: %s\n", context.category, tag,
+                     msg.constData());
+    } else {
+        std::fprintf(stderr, "%s: %s\n", tag, msg.constData());
+    }
+    std::fflush(stderr);
+    if (type == QtFatalMsg) {
+        std::abort();
+    }
+}
+
+} // namespace
+
 int main(int argc, char* argv[])
 {
+    qInstallMessageHandler(studioMessageHandler);
     QApplication app(argc, argv);
+    /* Entrada sem compressão (anexo melhorias §2.1): no Wayland o default é
+     * comprimir mouse-moves — desligar para todos os pacotes chegarem à UI. */
+    app.setAttribute(Qt::AA_CompressHighFrequencyEvents, false);
     QApplication::setApplicationName(QStringLiteral("Yarigai"));
     QApplication::setOrganizationName(QStringLiteral("Inkspoty"));
     QApplication::setApplicationVersion(QStringLiteral(YARIGAI_VERSION));

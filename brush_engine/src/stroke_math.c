@@ -8,6 +8,7 @@
 #include "brush_internal.h"
 
 #include <math.h>
+#include <string.h>
 
 static float dist2f(float ax, float ay, float bx, float by)
 {
@@ -143,6 +144,17 @@ void ya_brush_emit_dab(BrushEngine* e, float x, float y, float pressure)
     if (radius < 0.25f) {
         radius = 0.25f;
     }
+
+    /* Afine de entrada (anexo melhorias §1.4): curva suave0→1 nos primeiros
+     * dabs — ignora leituras ruidosas da pressão no toque inicial. */
+    if (e->preset.taper_start_dabs >= 1.0f) {
+        float t = (float)e->dabs_emitted / e->preset.taper_start_dabs;
+        if (t > 1.0f) {
+            t = 1.0f;
+        }
+        radius *= t * t * (3.0f - 2.0f * t); /* smoothstep */
+    }
+
     float alpha = e->preset.opacity * e->preset.flow * pa;
 
     if (e->taper_active && e->taper_total > 0.0f) {
@@ -153,8 +165,69 @@ void ya_brush_emit_dab(BrushEngine* e, float x, float y, float pressure)
     }
 
     if (alpha > 0.0f) {
-        ya_dab_rasterize(&e->preset, e->premul_color, e->acquire,
-                         e->user_ctx, x, y, radius, alpha);
+        /* Viaja pelo wrapper de pré-imagens (pós-correction) — com o
+         * recurso desligado ele só encaminha para o callback real. */
+        ya_dab_rasterize(&e->preset, e->premul_color,
+                         ya_brush_preimage_acquire, e, x, y, radius, alpha);
     }
     e->dabs_emitted++;
+}
+
+/* ---------------------------------- 5. Pós-correction: RDP --------------- */
+/* Distância perpendicular do ponto à reta a→b. */
+static float rdp_perp_dist(float px, float py, float ax, float ay,
+                           float bx, float by)
+{
+    const float dx = bx - ax;
+    const float dy = by - ay;
+    const float len2 = dx * dx + dy * dy;
+    if (len2 < 1e-12f) {
+        return sqrtf(dist2f(px, py, ax, ay)); /* a == b: distância real */
+    }
+    return fabsf(dx * (py - ay) - dy * (px - ax)) / sqrtf(len2);
+}
+
+static void rdp_rec(const StrokePoint* p, uint32_t first, uint32_t last,
+                    float tol, uint8_t* keep)
+{
+    if (last <= first + 1u) {
+        return;
+    }
+    float dmax = 0.0f;
+    uint32_t imax = first;
+    for (uint32_t i = first + 1u; i < last; i++) {
+        const float d = rdp_perp_dist(p[i].x, p[i].y,
+                                      p[first].x, p[first].y,
+                                      p[last].x, p[last].y);
+        if (d > dmax) {
+            dmax = d;
+            imax = i;
+        }
+    }
+    if (dmax > tol) {
+        keep[imax] = 1u; /* desvio real: preserva o canto e divide */
+        rdp_rec(p, first, imax, tol, keep);
+        rdp_rec(p, imax, last, tol, keep);
+    }
+    /* senão: todo o trecho é colinear dentro da tolerância — remove */
+}
+
+uint32_t ya_brush_rdp_simplify(StrokePoint* pts, uint32_t n, float tol_px,
+                               uint8_t* keep)
+{
+    if (!pts || !keep || n == 0u || tol_px <= 0.0f) {
+        return n;
+    }
+    memset(keep, 0, n);
+    keep[0] = 1u;
+    keep[n - 1u] = 1u; /* extremidades sempre preservadas */
+    rdp_rec(pts, 0u, n - 1u, tol_px, keep);
+
+    uint32_t out = 0u;
+    for (uint32_t i = 0; i < n; i++) {
+        if (keep[i]) {
+            pts[out++] = pts[i];
+        }
+    }
+    return out;
 }

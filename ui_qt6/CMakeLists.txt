@@ -15,9 +15,21 @@ target_include_directories(yarigai PRIVATE
 
 target_link_libraries(yarigai PRIVATE
     Qt6::Widgets
+    Qt6::GuiPrivate      # <rhi/qrhi.h> — QRhiWidget (Fase 2b)
+    Qt6::ShaderTools     # qsb em tempo de build
     yarigai_model
     yarigai_brush
     yarigai_core
+)
+
+# Shaders do viewport (Fase 2b-1): só SPIR-V — o backend é Vulkan.
+# Alias gerado: ":/shaders/quad.vert.qsb" (PREFIX "/", path mantido).
+qt6_add_shaders(yarigai "yarigai_shaders"
+    NOGLSL NOHLSL NOMSL
+    PREFIX "/"
+    FILES
+        shaders/quad.vert
+        shaders/quad.frag
 )
 
 # Identidade do produto embutida no binário (diálogo Sobre, metadados).

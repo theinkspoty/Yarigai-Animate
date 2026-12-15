@@ -35,6 +35,12 @@ typedef struct BrushPreset {
     float ema_alpha;     /* estabilizador EMA: 0.0f = desligado           */
     float string_radius; /* estabilizador String Pull: 0.0f = desligado   */
     float taper_dabs;    /* dabs de afine ao levantar a caneta (0 = off)   */
+    float taper_start_dabs;    /* dabs do afine de ENTRADA: o raio sobe de
+                                * 0 a 1 em curva suave, ignorando a pressão
+                                * ruidosa do toque inicial (0 = off)        */
+    float post_correction_tol; /* px — Ramer-Douglas-Peucker no PenUp: o
+                                * traço é re-renderizado a partir dos tiles
+                                * pré-traço (0 = desligado; spec §3.2.B.3)  */
 } BrushPreset;
 
 /* Callback de acesso à memória (spec §3.2.A): devolve o ponteiro de escrita
