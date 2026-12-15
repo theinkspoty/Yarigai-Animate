@@ -1,0 +1,20 @@
+# Yarigai — Desenvolvido pelo Estúdio Inkspoty.
+build/
+build-*/
+.cache/
+compile_commands.json
+CMakeUserPresets.json
+*.o
+*.a
+*.so
+Testing/
+
+# Artefactos de build / editor
+*.ninja_log
+*.swp
+*~
+.DS_Store
+*.user
+*.user.*
+.idea/
+.vscode/
