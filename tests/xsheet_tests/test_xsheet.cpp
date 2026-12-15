@@ -187,6 +187,10 @@ void test_structural_edits_undo()
     model::Document doc(128, 128);
     doc.clearHistory();
     const std::uint64_t track = doc.activeTrack();
+    /* Estado ANTES da primeira edição: o construtor já expôs o desenho
+     * padrão no frame 0 — undo só pode voltar a estados que existiram. */
+    const std::uint64_t initial = doc.assetAt(track, 0);
+    CHECK(initial != 0, "frame 0 com desenho padrão antes das edições");
 
     const std::uint64_t a = doc.newDrawing("A");
     const std::uint64_t b = doc.newDrawing("B");
@@ -217,7 +221,8 @@ void test_structural_edits_undo()
               doc.xsheet().cellAt(track, 0)->mark == model::CellMark::Keyframe,
           "undo: marca ● restaurada");
     CHECK(doc.undo() && doc.assetAt(track, 5) == 0, "undo: expor B desfeito");
-    CHECK(doc.undo() && doc.assetAt(track, 0) == 0, "undo: expor A desfeito");
+    CHECK(doc.undo() && doc.assetAt(track, 0) == initial,
+          "undo: expor A desfeito (célula volta ao desenho padrão)");
 
     /* Redo re-aplica na mesma ordem. */
     CHECK(doc.redo() && doc.assetAt(track, 0) == a, "redo: expõe A");
